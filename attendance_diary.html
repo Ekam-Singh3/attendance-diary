@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Smart Attendance & Diary Tracker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<!-- CHART -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+/* ---------- BASIC ---------- */
+body {
+  font-family: Arial, sans-serif;
+  padding: 15px;
+  background: #f5f5f5;
+}
+h1, h2 { text-align: center; }
+
+/* ---------- TABLE ---------- */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 15px;
+  background: white;
+}
+th, td {
+  border: 1px solid #ccc;
+  padding: 6px;
+  text-align: center;
+  font-size: 14px;
+}
+th { background: #eee; }
+
+/* ---------- COLORS ---------- */
+.green { background:#4caf50; color:white; }
+.yellow { background:#ffeb3b; }
+.orange { background:#ff9800; }
+.red { background:#f44336; color:white; }
+.sunday {
+  background:#ddd;
+  color:#666;
+}
+
+/* ---------- DASHBOARD ---------- */
+.card {
+  background:white;
+  padding:10px;
+  margin:10px 0;
+  border-radius:6px;
+}
+.warning { color:red; font-weight:bold; }
+
+/* ---------- MOBILE ---------- */
+@media(max-width:600px) {
+  th, td { font-size:12px; padding:4px; }
+}
+</style>
+</head>
+
+<body>
+
+<!-- ================= COVER PAGE ================= -->
+<div class="card">
+<h1>Attendance & Diary Tracker</h1>
+<input placeholder="Name"><br><br>
+<input placeholder="Roll No"><br><br>
+<input placeholder="Branch"><br><br>
+<input placeholder="Company"><br><br>
+<input placeholder="Phone"><br><br>
+<input placeholder="Address"><br><br>
+<input placeholder="Industry Mentor (Name / Email / Phone)"><br><br>
+<input placeholder="Faculty Mentor (Name / Email / Phone)">
+</div>
+
+<!-- ================= CONTROLS ================= -->
+<div class="card">
+Year:
+<input type="number" id="year" value="2026">
+<button onclick="generateCalendar()">Generate</button>
+<button onclick="exportPDF()">Export PDF</button>
+</div>
+
+<!-- ================= CALENDAR ================= -->
+<table id="calendar">
+<thead>
+<tr>
+<th>Date</th>
+<th>Day</th>
+<th>Attendance</th>
+<th>Diary</th>
+</tr>
+</thead>
+<tbody></tbody>
+</table>
+
+<!-- ================= SUMMARY ================= -->
+<div class="card">
+<h2>Summary</h2>
+Attendance: <span id="attendancePercent">0</span>% <br><br>
+Diary: <span id="diaryPercent">0</span>% <br><br>
+<div id="warning" class="warning"></div>
+</div>
+
+<!-- ================= GRAPH ================= -->
+<div class="card">
+<canvas id="chart"></canvas>
+</div>
+
+<script>
+/* ================= DATA ================= */
+let data = JSON.parse(localStorage.getItem("attendanceData")) || [];
+let chart;
+
+/* ================= SAVE ================= */
+function saveData() {
+  localStorage.setItem("attendanceData", JSON.stringify(data));
+}
+
+/* ================= CALENDAR ================= */
+function generateCalendar() {
+  const year = document.getElementById("year").value;
+  const tbody = document.querySelector("#calendar tbody");
+  tbody.innerHTML = "";
+  data = [];
+
+  const start = new Date(year, 0, 1);
+  const end = new Date(year, 6, 31);
+
+  let i = 0;
+  for (let d = new Date(start); d <= end; d.setDate(d.getDate()+1)) {
+    const isSunday = d.getDay() === 0;
+    const row = document.createElement("tr");
+    if (isSunday) row.classList.add("sunday");
+
+    row.innerHTML = `
+      <td>${d.toLocaleDateString()}</td>
+      <td>${d.toLocaleDateString("en-US",{weekday:"short"})}</td>
+      <td>
+        ${isSunday ? "" : `
+        <select onchange="setAttendance(${i},this)">
+          <option></option>
+          <option>P</option>
+          <option>A</option>
+          <option>H</option>
+        </select>`}
+      </td>
+      <td>
+        ${isSunday ? "" : `<input type="checkbox" onchange="setDiary(${i},this)">`}
+      </td>
+    `;
+
+    tbody.appendChild(row);
+
+    data.push({
+      date: d.toISOString(),
+      isSunday,
+      attendance:"",
+      diary:false
+    });
+    i++;
+  }
+  saveData();
+  calculate();
+}
+
+/* ================= UPDATE ================= */
+function setAttendance(i,el){
+  data[i].attendance = el.value;
+  saveData();
+  calculate();
+}
+
+function setDiary(i,el){
+  data[i].diary = el.checked;
+  saveData();
+  calculate();
+}
+
+/* ================= CALCULATIONS ================= */
+function calculate(){
+  const working = data.filter(d=>!d.isSunday && d.attendance!=="H");
+  const present = working.filter(d=>d.attendance==="P");
+
+  const att = working.length ? (present.length/working.length)*100 : 0;
+  const diary = present.length ? (present.filter(d=>d.diary).length/present.length)*100 : 0;
+
+  const aEl = document.getElementById("attendancePercent");
+  const dEl = document.getElementById("diaryPercent");
+
+  aEl.innerText = att.toFixed(1);
+  dEl.innerText = diary.toFixed(1);
+
+  colorize(att,aEl);
+  colorize(diary,dEl);
+
+  document.getElementById("warning").innerText =
+    att < 80 ? "⚠ Attendance below 80%" : "";
+
+  drawChart(att,diary);
+}
+
+/* ================= COLORS ================= */
+function colorize(val,el){
+  el.className =
+    val>=65?"green":
+    val>=55?"yellow":
+    val>=45?"orange":"red";
+}
+
+/* ================= CHART ================= */
+function drawChart(att,diary){
+  const ctx = document.getElementById("chart");
+  if(chart) chart.destroy();
+
+  chart = new Chart(ctx,{
+    type:"bar",
+    data:{
+      labels:["Attendance %","Diary %"],
+      datasets:[{
+        data:[att,diary],
+        backgroundColor:["#4caf50","#2196f3"]
+      }]
+    },
+    options:{scales:{y:{min:0,max:100}}}
+  });
+}
+
+/* ================= PDF ================= */
+function exportPDF(){
+  window.print();
+}
+
+/* ================= LOAD ================= */
+if(data.length){
+  generateCalendar();
+}
+</script>
+
+</body>
+</html>
